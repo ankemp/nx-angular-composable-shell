@@ -38,6 +38,8 @@ export default [
           style: 'kebab-case',
         },
       ],
+      // Preset-originated rule newly enforced by angular-eslint v22 via nx.configs['flat/angular']; not user-configured.
+      '@angular-eslint/prefer-on-push-component-change-detection': 'off',
     },
   },
   {
