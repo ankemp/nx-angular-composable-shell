@@ -1,0 +1,32 @@
+launch-templates:
+  linux-medium-js-playwright:
+    resource-class: 'docker_linux_amd64/medium'
+    image: 'ubuntu24.04-node24.22-v2'
+    init-steps:
+      - name: Checkout
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml'
+
+      - name: Restore Node Modules Cache
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/cache/main.yaml'
+        inputs:
+          key: 'package-lock.json'
+          paths: |
+            ~/.npm
+          base-branch: 'main'
+
+      - name: Restore Playwright Browser Cache
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/cache/main.yaml'
+        inputs:
+          key: 'package-lock.json|"playwright-chromium"'
+          paths: |
+            ~/.cache/ms-playwright
+          base-branch: 'main'
+
+      - name: Install Node Modules
+        uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml'
+
+      - name: Sync workspace
+        script: npx nx sync
+
+      - name: Install Playwright Chromium
+        script: npx playwright install --with-deps chromium
