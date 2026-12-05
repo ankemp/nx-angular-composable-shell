@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as path from 'path';
 import {
   CodeBlockWriter,
   Project,
@@ -374,6 +375,7 @@ export function emitComposition(
 
   // Write to disk with banner comment
   const fileContent = `// AUTO-GENERATED FILE - DO NOT EDIT\n${src.getFullText()}`;
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   fs.writeFileSync(outputPath, fileContent);
   console.log(`\n✅ Composition generated at ${outputPath}\n`);
 }

@@ -8,7 +8,7 @@ export default async function prepareBuildExecutor(
   context: ExecutorContext,
 ): Promise<{ success: boolean }> {
   try {
-    runPrepareBuild(options.client, context.root);
+    runPrepareBuild(options.client, context.root, options.outputFile);
     return { success: true };
   } catch (error) {
     if (error instanceof NacsGovernanceError) {

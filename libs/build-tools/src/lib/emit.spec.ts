@@ -615,4 +615,17 @@ describe('emitComposition', () => {
       expect(writtenContent).not.toContain('provideAppInitializer');
     });
   });
+
+  it('creates parent directories recursively before writing outputPath', () => {
+    const outPath = '/workspace/tmp/composition/client-dev/app.composition.ts';
+    emitComposition(basePrimaryFeatures, [], outPath);
+    expect(mockFs.mkdirSync).toHaveBeenCalledWith(
+      '/workspace/tmp/composition/client-dev',
+      { recursive: true },
+    );
+    expect(mockFs.writeFileSync).toHaveBeenCalledWith(
+      outPath,
+      expect.stringContaining('// AUTO-GENERATED FILE - DO NOT EDIT'),
+    );
+  });
 });

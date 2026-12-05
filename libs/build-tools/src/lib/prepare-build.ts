@@ -74,7 +74,11 @@ function installVersionedPackages(
   }
 }
 
-export function runPrepareBuild(client: string, root: string): void {
+export function runPrepareBuild(
+  client: string,
+  root: string,
+  outputFile?: string,
+): void {
   const configPath = path.join(root, 'configs', `${client}.json`);
   const config = validateClientConfig(readJsonFile(configPath), configPath);
 
@@ -487,10 +491,11 @@ export function runPrepareBuild(client: string, root: string): void {
   }
 
   // --- Emit ---
-  const outputPath = path.join(
-    root,
-    'apps/shell/src/app/app.composition.generated.ts',
-  );
+  const outputPath = outputFile
+    ? path.isAbsolute(outputFile)
+      ? outputFile
+      : path.join(root, outputFile)
+    : path.join(root, 'tmp/composition', client, 'app.composition.ts');
   emitComposition(
     resolvedPrimaryFeatures,
     collectedExtPoints,
