@@ -4,15 +4,15 @@ A build-time white-labeling system for Angular using a single Nx monorepo. Clien
 
 ## Vision & Problem Statement
 
-Most enterprise Angular applications pay a "Hidden Architectural Tax". They wait until runtime—in the user's browser—to decide which features to load, leading to bundle bloat, fragile runtime errors, and invisible complexity.
+Most enterprise Angular applications decide at runtime, in the user's browser, which features to load. That approach leads to bundle bloat, fragile runtime errors, and hidden coupling.
 
-NACS (Nx Angular Composable Shell) is built on the premise of "Pushing Decisions Left". By moving composition logic out of the browser and back into the compiler, we create hermetically sealed, client-specific artifacts that contain exactly what the user is licensed for—and nothing more.
+NACS (Nx Angular Composable Shell) moves composition out of the browser and into the build pipeline, producing client-specific artifacts that contain only what a client is licensed for.
 
 This project is built around three core tenets:
 
-- **Simplicity** — Move complexity from the browser to the build pipeline. Declarative JSON configurations provide a single, reviewable, and type-safe source of truth for application composition.
-- **Reuse** — Treat features as independently versioned contracts. Product teams contribute features through well-defined extension interfaces, allowing multiple versions of the same feature to exist in production simultaneously for different clients.
-- **Decoupling** — The shell does not know what it could contain; it only knows what it does contain. This separation enables aggressive tree-shaking and physical security guarantees against code leakage.
+- **Simplicity:** Declarative JSON configurations provide a single, reviewable, type-safe source of truth for application composition.
+- **Reuse:** Features are treated as independently versioned contracts. Product teams contribute through extension interfaces, allowing multiple versions of a feature to run in production for different clients.
+- **Decoupling:** The shell does not know what it could contain; it only knows what it does contain, enabling tree-shaking and physical isolation against code leakage.
 
 ## Disclaimer
 
@@ -30,12 +30,12 @@ This repo is paired with a LinkedIn article series. The five-part series will be
 
 ## How It Works
 
-NACS transforms your monorepo from a collection of libraries into a governed, scalable platform. The process "pushes decisions left" through the following steps:
+NACS composes the Angular shell at build time in four steps:
 
-1. A **client config JSON** (`configs/*.json`) declares which feature libraries to include and optionally pins each to a specific published version.
-2. A **pre-build script** reads the config, installs any versioned packages as npm aliases, then **discovers** each library's routing metadata and slot contributions from the library's own `package.json` (`nacs-contributions` field).
-3. The script generates `tmp/composition/<client>/app.composition.ts` (swapped into the committed `apps/shell/src/app/app.composition.ts` stub via Angular `fileReplacements`) — a single file containing both the top-level feature routes (`generatedRoutes`) and any extension point arrays (e.g. `extAdmin`).
-4. **Angular/esbuild** compiles the shell. Any feature not referenced in the generated routes file is fully tree-shaken from the output bundle. The result is a custom-tailored, client-specific production bundle.
+1. A **client config JSON** (`configs/client-*.json`) declares which feature libraries to include and optionally pins each to a published version.
+2. An Nx `createNodes` plugin (`libs/build-tools/src/plugin.ts`) infers `prepare-build--<client>`, `build--<client>`, `serve--<client>`, and `serve-static--<client>` targets on `apps/shell` for each client manifest.
+3. Running `prepare-build--<client>` installs any versioned packages as npm aliases, checks peer dependencies, reads each library's `nacs-contributions` from `package.json`, and writes `tmp/composition/<client>/app.composition.ts`.
+4. Angular compiles `apps/shell`, using `fileReplacements` to swap `tmp/composition/<client>/app.composition.ts` into the committed `apps/shell/src/app/app.composition.ts` stub and writing to `dist/apps/shell/<client>`. Any feature omitted from that client's config is tree-shaken from the bundle.
 
 ---
 
@@ -59,12 +59,12 @@ npm run setup
 
 ## Generated Files
 
-Two files are auto-generated and **not committed to the repository**:
+Generated composition and schema files are **not committed to the repository** (`apps/shell/src/app/app.composition.ts` is committed as an empty fallback stub so a fresh checkout type-checks):
 
-| File                                              | Generator                    | When to regenerate                                                                      |
-| ------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------------------------- |
-| `tmp/composition/<client>/app.composition.ts` | `nx run shell:prepare-build--client-dev` | After changing `configs/*.json` or a feature's `nacs-contributions`                     |
-| `libs/build-tools/nacs-package.schema.json`       | `nx sync`                    | After adding or modifying an `extensionPoints` declaration in any `libs/*/package.json` |
+| File                                            | Generator                                 | When to regenerate                                                                        |
+| ----------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `tmp/composition/<client>/app.composition.ts`   | `nx run shell:prepare-build--<client>`    | Automatically before `build--<client>` / `serve--<client>`, or manually after config edits |
+| `libs/build-tools/nacs-package.schema.json`     | `nx sync`                                 | After adding or modifying an `extensionPoints` declaration in any `libs/**/package.json`  |
 
 The git hooks installed by `npm run setup` regenerate these files automatically on `git pull` and `git checkout`. CI enforces freshness via `nx sync:check`.
 
@@ -82,23 +82,27 @@ npx nx run shell:serve:dev
 
 ### Production Build
 
-Targets a specific client config by name. Versioned features are fetched from the registry and installed as npm aliases before the Angular build runs.
+Targets a specific `configs/client-*.json` manifest by name. Versioned features are fetched from the registry and installed as npm aliases before the Angular build runs.
 
 ```sh
 npx nx run shell:build--client-prod-v1:production
 ```
 
-Replace `client-prod-v1` with any filename (without `.json`) from the `configs/` directory.
+Replace `client-prod-v1` with any `client-*` filename (without `.json`) from `configs/`. To build multiple clients in parallel with isolated outputs:
+
+```sh
+npx nx run-many -t build--client-dev build--client-no-dashboard build--client-no-telemetry -p shell
+```
 
 ### Serving a Production Build
 
-After a production build, serve the output with:
+Serve the client-specific output directory (`dist/apps/shell/<client>/browser`) with:
 
 ```sh
-npx http-server-spa dist/apps/shell/client-prod-v1/browser
+npx nx run shell:serve-static--client-prod-v1
 ```
 
-Or use the inferred static-serve target (`npx nx run shell:serve-static--client-prod-v1`).
+Or serve the static folder directly with `npx http-server-spa dist/apps/shell/client-prod-v1/browser`.
 
 ---
 
@@ -150,10 +154,10 @@ Routing metadata (path, export name, nav title, icon) is **not declared in the c
 | `version`   | No       | Pins to a specific published version from the registry. Omit to use local workspace source. |
 | `overrides` | No       | Optionally override `title` or `icon` discovered from the library for this client only.     |
 
-To add a new client environment, create a new `configs/<client-name>.json` file referencing the schema and run:
+To add a new client environment, create a new `configs/client-<name>.json` file referencing the schema and run:
 
 ```sh
-npx nx run shell:build--<client-name>:production
+npx nx run shell:build--client-<name>:production
 ```
 
 ---
@@ -235,7 +239,7 @@ Extension points are declared by **consumer** libs (e.g. `core-admin`, `feature-
 | `lifecycle-hook` | Static function import                        | `{ provide: TOKEN, useValue: fn, multi: true }` per contributor          | ✅ Implemented | Logout cleanup, session expiry handling, tenant switch teardown                                           |
 | `multi-provider` | Static class import                           | `{ provide: TOKEN, useClass: X, multi: true }` per contributor           | 🔲 Planned     | Global search providers, telemetry adapters, notification handlers                                        |
 | `value`          | **None** — data inlined from `package.json`   | `{ provide: TOKEN, useValue: [...] }`                                    | ✅ Implemented | Help topic registrations, permission/capability declarations, i18n namespace registrations, feature flags |
-| `initializer`    | Static function import                        | `{ provide: APP_INITIALIZER, useFactory: fn, deps: [...], multi: true }` | ✅ Implemented | Pre-fetch feature config, register service workers, warm caches before app renders                        |
+| `initializer`    | Static function import                        | `provideAppInitializer(fn)`                                              | ✅ Implemented | Pre-fetch feature config, register service workers, warm caches before app renders                        |
 
 **Key distinction between `component` and `multi-provider`:** `component` contributions are plain objects in an array — the shell renders them but they cannot inject other services themselves. `multi-provider` contributions are DI-resolved class instances, enabling each contributor to declare its own `deps` and participate fully in Angular's dependency injection graph.
 
@@ -252,7 +256,7 @@ When the pre-build script runs, it:
 
 All generated code is written into a client-isolated file: `tmp/composition/<client>/app.composition.ts` (swapped into the committed `apps/shell/src/app/app.composition.ts` stub via Angular `fileReplacements`).
 
-The shell's `app.routes.ts` imports route arrays and passes them to factory functions at composition time. The shell's `app.config.ts` spreads `generatedProviders` — which includes component/lazy-component token bindings, lifecycle-hook `multi: true` handler registrations, and `APP_INITIALIZER` factory registrations — into the application providers.
+The shell's `app.routes.ts` imports route arrays and passes them to factory functions at composition time. The shell's `app.config.ts` spreads `generatedProviders`, which includes component and lazy-component token bindings, `multi: true` lifecycle-hook registrations, and `provideAppInitializer()` registrations.
 
 ### Adding an Admin Extension to a Feature
 
