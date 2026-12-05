@@ -49,3 +49,7 @@ Thumbs.db
 .claude/settings.local.json
 
 .angular
+
+.nx/polygraph
+.nx/self-healing
+.nx/migrate-runs
