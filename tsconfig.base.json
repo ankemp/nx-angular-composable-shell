@@ -23,7 +23,12 @@
       "@nacs/build-tools": ["libs/build-tools/src/index.ts"],
       "@nacs/shell-lifecycle": ["libs/shell-lifecycle/src/index.ts"],
       "@nacs/feature-telemetry": ["libs/feature-telemetry/src/index.ts"]
-    }
+    },
+    "strict": false,
+    "noUncheckedSideEffectImports": false,
+    "types": ["*"],
+    "esModuleInterop": false,
+    "ignoreDeprecations": "6.0"
   },
   "exclude": ["node_modules", "tmp"]
 }
