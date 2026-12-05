@@ -8,7 +8,12 @@
   "targets": {
     "build": {
       "executor": "nx:noop",
-      "dependsOn": ["build--client-dev"]
+      "dependsOn": [
+        {
+          "target": "build--client-dev",
+          "params": "forward"
+        }
+      ]
     },
     "serve": {
       "continuous": true,
@@ -38,9 +43,9 @@
       },
       "dependsOn": ["build--client-dev"],
       "options": {
-        "buildTarget": "shell:build--client-dev",
         "staticFilePath": "dist/apps/shell/client-dev/browser",
-        "spa": true
+        "spa": true,
+        "watch": false
       }
     }
   }
