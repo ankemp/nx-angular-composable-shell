@@ -73,7 +73,7 @@
     {
       "plugin": "@nx/eslint/plugin",
       "options": {
-        "targetName": "eslint:lint"
+        "targetName": "lint"
       }
     },
     {
@@ -81,22 +81,6 @@
       "options": {
         "targetName": "test"
       }
-    },
-    {
-      "plugin": "@nx/eslint/plugin",
-      "options": {
-        "cwd": "workspaceRoot",
-        "targetName": "lint"
-      },
-      "include": [
-        "apps/shell/**/*",
-        "libs/core-admin/**/*",
-        "libs/feature-a/**/*",
-        "libs/feature-b/**/*",
-        "libs/feature-dashboard/**/*",
-        "libs/feature-telemetry/**/*",
-        "libs/shell-nav/**/*"
-      ]
     }
   ],
   "affected": {
