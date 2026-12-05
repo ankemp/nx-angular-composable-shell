@@ -26,6 +26,10 @@ import {
   type ResolvedPrimaryFeature,
 } from './schemas';
 import { resolvePackageJson } from './resolve';
+import {
+  defaultCompositionOutputFile,
+  resolveLibRootFromTsPath,
+} from './paths';
 import { emitComposition } from './emit';
 
 function isAlreadyInstalled(
@@ -274,7 +278,7 @@ export function runPrepareBuild(
     tsconfigForDiscovery.compilerOptions?.paths ?? {},
   )) {
     if (configModuleNames.has(moduleName)) continue; // config-driven feature, already handled
-    const pkgDir = path.join(root, path.dirname(path.dirname(pathArr[0])));
+    const pkgDir = path.join(root, resolveLibRootFromTsPath(pathArr[0]));
     if (!fs.existsSync(path.join(pkgDir, 'package.json'))) continue;
     const pkg = validateNacsPackageJson(
       readPackageJson(pkgDir),
@@ -495,7 +499,7 @@ export function runPrepareBuild(
     ? path.isAbsolute(outputFile)
       ? outputFile
       : path.join(root, outputFile)
-    : path.join(root, 'tmp/composition', client, 'app.composition.ts');
+    : path.join(root, defaultCompositionOutputFile(client));
   emitComposition(
     resolvedPrimaryFeatures,
     collectedExtPoints,

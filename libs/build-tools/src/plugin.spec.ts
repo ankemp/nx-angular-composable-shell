@@ -1,11 +1,14 @@
 import * as fs from 'fs';
-import { type CreateNodesContext, readJsonFile } from '@nx/devkit';
+import { type CreateNodesContext, logger, readJsonFile } from '@nx/devkit';
 
 jest.mock('fs');
 jest.mock('@nx/devkit', () => {
   const actual = jest.requireActual('@nx/devkit');
   return {
     ...actual,
+    logger: {
+      warn: jest.fn(),
+    },
     readJsonFile: jest.fn(),
   };
 });
@@ -13,6 +16,7 @@ jest.mock('@nx/devkit', () => {
 import { buildClientTargets, createNodes } from './plugin';
 
 const mockFs = jest.mocked(fs);
+const mockLogger = jest.mocked(logger);
 const mockReadJsonFile = jest.mocked(readJsonFile);
 
 const WORKSPACE_ROOT = '/workspace';
@@ -94,8 +98,9 @@ describe('buildClientTargets', () => {
         '{workspaceRoot}/configs/client-dev.json',
         '{workspaceRoot}/configs/client-config.schema.json',
         '{workspaceRoot}/tsconfig.base.json',
+        '{workspaceRoot}/package.json',
         '{workspaceRoot}/libs/build-tools/src/**/*.ts',
-        '{workspaceRoot}/libs/*/package.json',
+        '{workspaceRoot}/libs/**/package.json',
       ],
       outputs: ['{workspaceRoot}/tmp/composition/client-dev/app.composition.ts'],
       options: {
@@ -197,11 +202,14 @@ describe('buildClientTargets', () => {
       readyWhen: { signal: true },
       dependsOn: ['build--client-dev'],
       options: {
-        buildTarget: 'shell:build--client-dev',
         staticFilePath: 'dist/apps/shell/client-dev/browser',
         spa: true,
+        watch: false,
       },
     });
+    expect(
+      targets['serve-static--client-dev']?.options?.buildTarget,
+    ).toBeUndefined();
   });
 
   it('scopes inputs and output paths for configs/client-no-dashboard.json', () => {
@@ -255,6 +263,80 @@ describe('buildClientTargets', () => {
     );
     expect(serializedInputs).not.toContain('libs/feature-a');
     expect(serializedInputs).toContain('libs/feature-b');
+  });
+
+  describe('error resilience', () => {
+    it('returns {} and warns on malformed manifest JSON', () => {
+      mockFs.existsSync.mockReturnValue(false);
+      mockReadJsonFile.mockImplementation((filePath: string) => {
+        if (filePath === `${WORKSPACE_ROOT}/configs/client-broken.json`) {
+          throw new SyntaxError('Unexpected token } in JSON');
+        }
+        throw new Error(`Unexpected readJsonFile path: ${filePath}`);
+      });
+
+      const targets = buildClientTargets(
+        'configs/client-broken.json',
+        WORKSPACE_ROOT,
+      );
+
+      expect(targets).toEqual({});
+      expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns {} and warns on invalid manifest features shape', () => {
+      mockFs.existsSync.mockReturnValue(false);
+      mockReadJsonFile.mockReturnValueOnce(null as unknown as object);
+
+      const nullResult = buildClientTargets(
+        'configs/client-invalid.json',
+        WORKSPACE_ROOT,
+      );
+      expect(nullResult).toEqual({});
+
+      mockReadJsonFile.mockReturnValueOnce({ features: 'not-an-array' });
+
+      const badFeaturesResult = buildClientTargets(
+        'configs/client-invalid.json',
+        WORKSPACE_ROOT,
+      );
+      expect(badFeaturesResult).toEqual({});
+      expect(mockLogger.warn).toHaveBeenCalledTimes(2);
+    });
+
+    it('warns and omits local feature inputs when tsconfig.base.json is malformed', () => {
+      mockFs.existsSync.mockImplementation((filePath: fs.PathLike) =>
+        String(filePath).endsWith('tsconfig.base.json'),
+      );
+      mockReadJsonFile.mockImplementation((filePath: string) => {
+        if (filePath === `${WORKSPACE_ROOT}/tsconfig.base.json`) {
+          throw new SyntaxError('Malformed tsconfig.base.json');
+        }
+        if (filePath === `${WORKSPACE_ROOT}/configs/client-dev.json`) {
+          return {
+            features: [{ module: '@nacs/feature-a' }],
+          };
+        }
+        throw new Error(`Unexpected readJsonFile path: ${filePath}`);
+      });
+
+      const targets = buildClientTargets(
+        'configs/client-dev.json',
+        WORKSPACE_ROOT,
+      );
+
+      expect(Object.keys(targets)).toEqual([
+        'prepare-build--client-dev',
+        'build--client-dev',
+        'serve--client-dev',
+        'serve-static--client-dev',
+      ]);
+      expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+      const serializedInputs = JSON.stringify(
+        targets['build--client-dev']?.inputs ?? [],
+      );
+      expect(serializedInputs).not.toContain('libs/feature-a');
+    });
   });
 });
 
