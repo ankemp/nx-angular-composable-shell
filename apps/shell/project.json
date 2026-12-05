@@ -15,6 +15,7 @@
       "outputs": [
         "{workspaceRoot}/apps/shell/src/app/app.composition.generated.ts"
       ],
+      "syncGenerators": ["@nacs/build-tools:sync-schema"],
       "options": {
         "client": "client-dev"
       },
@@ -22,12 +23,12 @@
         "dev": {
           "client": "client-dev"
         }
-      },
-      "syncGenerators": ["@nacs/build-tools:sync-schema"]
+      }
     },
     "build": {
       "executor": "@angular/build:application",
       "outputs": ["{options.outputPath}"],
+      "defaultConfiguration": "production",
       "options": {
         "outputPath": "dist/apps/shell",
         "browser": "apps/shell/src/main.ts",
@@ -61,12 +62,16 @@
           "extractLicenses": false,
           "sourceMap": true
         }
-      },
-      "defaultConfiguration": "production"
+      }
     },
     "build-client": {
       "executor": "nx:run-commands",
-      "dependsOn": [{ "target": "prepare-build", "params": "forward" }],
+      "dependsOn": [
+        {
+          "target": "prepare-build",
+          "params": "forward"
+        }
+      ],
       "outputs": ["{workspaceRoot}/dist/apps/shell"],
       "options": {
         "command": "nx run shell:build:production",
@@ -76,6 +81,13 @@
     "serve": {
       "continuous": true,
       "executor": "@angular/build:dev-server",
+      "defaultConfiguration": "development",
+      "dependsOn": [
+        {
+          "target": "prepare-build",
+          "configuration": "dev"
+        }
+      ],
       "configurations": {
         "production": {
           "buildTarget": "shell:build:production"
@@ -87,15 +99,17 @@
           "buildTarget": "shell:build:development"
         }
       },
-      "defaultConfiguration": "development",
-      "dependsOn": [{ "target": "prepare-build", "configuration": "dev" }]
-    },
-    "lint": {
-      "executor": "@nx/eslint:lint"
+      "readyWhen": {
+        "signal": true
+      }
     },
     "serve-static": {
       "continuous": true,
       "executor": "@nx/web:file-server",
+      "readyWhen": {
+        "signal": true
+      },
+      "dependsOn": ["build"],
       "options": {
         "buildTarget": "shell:build",
         "staticFilePath": "dist/apps/shell/browser",
