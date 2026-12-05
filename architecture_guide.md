@@ -6,7 +6,7 @@ This POC demonstrates how to maintain a single monorepo while deploying highly c
 
 1. **The Source of Truth:** Client-specific JSON files dictate which features and versions a client receives.
 2. **The Registry & Release:** Features are published to a private registry (Verdaccio, simulating Nexus) using native `nx release` commands and `.npmrc` routing.
-3. **The Pre-Build Engine:** A Node.js script reads the JSON config. For versioned features, it dynamically installs them into `node_modules` under an **alias**. For unversioned features, it relies on local workspace code. It then writes an `app.composition.generated.ts` file.
+3. **The Pre-Build Engine:** A Node.js script reads the JSON config. For versioned features, it dynamically installs them into `node_modules` under an **alias**. For unversioned features, it relies on local workspace code. It then writes `tmp/composition/<client>/app.composition.ts` (swapped into the committed `apps/shell/src/app/app.composition.ts` stub via Angular `fileReplacements`).
 4. **The Build:** Angular compiles the shell using `esbuild`. The compiler natively tree-shakes any feature not included in the generated route file, guaranteeing dead-code elimination.
 
 ---
@@ -108,45 +108,50 @@ _(Note: Ensure the `"version"` matches whatever `nx release --first-release` out
 
 ## Phase 4: The Pre-Build Engine (`libs/build-tools`)
 
-The pre-build logic lives in `libs/build-tools` — an internal Nx library that exposes a custom Nx executor (`@nacs/build-tools:prepare-build`). It reads the client JSON config, performs npm aliasing for versioned features, and generates `app.composition.generated.ts` using a TypeScript AST (ts-morph) rather than string concatenation.
+The pre-build logic lives in `libs/build-tools` — an internal Nx library that exposes a custom Nx executor (`@nacs/build-tools:prepare-build`) and an Nx `createNodes` plugin (`libs/build-tools/src/plugin.ts`). It reads the client JSON config, performs npm aliasing for versioned features, and generates `tmp/composition/<client>/app.composition.ts` using a TypeScript AST (ts-morph) rather than string concatenation.
 
 The library is split into focused modules:
 
 ```
 libs/build-tools/
   src/
+    plugin.ts           — Nx 24 createNodes plugin inferring per-client targets from configs/client-*.json
     lib/
+      paths.ts          — Shared path helpers for composition outputs and library root resolution
       schemas.ts        — Zod schemas + validation for package.json, client config, tsconfig
       resolve.ts        — Resolves a feature module's package.json from tsconfig paths or node_modules
-      emit.ts           — ts-morph AST emission of app.composition.generated.ts
+      emit.ts           — ts-morph AST emission of tmp/composition/<client>/app.composition.ts
       prepare-build.ts  — Orchestration: reads config, discovers extension points, calls emit
     executors/
       prepare-build/
         executor.ts     — Nx executor entry point
-        schema.json     — { "client": { "type": "string", "default": "client-dev" } }
+        schema.json     — { "client": { "type": "string", "default": "client-dev" }, "outputPath": { "type": "string" } }
   executors.json        — Registers the executor under @nacs/build-tools
   package.json          — { "name": "@nacs/build-tools", "executors": "./executors.json" }
 ```
 
-The executor is wired into `apps/shell/project.json`:
+The Nx 24 `createNodes` plugin (`libs/build-tools/src/plugin.ts`) automatically infers `prepare-build--<client>`, `build--<client>`, `serve--<client>`, and `serve-static--<client>` targets for each `configs/client-*.json` manifest:
 
 ```json
-"prepare-build": {
+"prepare-build--client-dev": {
   "executor": "@nacs/build-tools:prepare-build",
   "inputs": [
-    "{workspaceRoot}/configs/*.json",
+    "{workspaceRoot}/configs/client-dev.json",
     "{workspaceRoot}/libs/build-tools/src/**/*.ts"
   ],
   "outputs": [
-    "{workspaceRoot}/apps/shell/src/app/app.composition.generated.ts"
+    "{workspaceRoot}/tmp/composition/client-dev/app.composition.ts"
   ],
-  "options": { "client": "client-dev" }
+  "options": {
+    "client": "client-dev",
+    "outputPath": "tmp/composition/client-dev/app.composition.ts"
+  }
 }
 ```
 
-This gives full Nx caching: the executor only re-runs when the client configs or the build-tools source changes.
+This gives full Nx caching per client: each `prepare-build--<client>` target only re-runs when that client's config, its local feature sources, or the build-tools source changes. Each `build--<client>` swaps `tmp/composition/<client>/app.composition.ts` into the committed `apps/shell/src/app/app.composition.ts` stub via Angular `fileReplacements` and outputs to `dist/apps/shell/<client>`.
 
-_Note: Add `apps/shell/src/app/app.composition.generated.ts` to your `.gitignore`._
+_Note: `tmp/composition/<client>/app.composition.ts` is already ignored via `tmp` in `.gitignore`._
 
 ---
 
@@ -158,7 +163,7 @@ Wire up the shell to consume the generated routes and power the UI.
 
 ```typescript
 import { Route } from '@angular/router';
-import { generatedRoutes } from './app.composition.generated';
+import { generatedRoutes } from './app.composition';
 import { ShellLayoutComponent } from './layout/shell-layout.component';
 
 export const appRoutes: Route[] = [
@@ -176,29 +181,29 @@ export const appRoutes: Route[] = [
 
 ## Phase 6: Orchestration & Execution
 
-Use Nx project targets with `dependsOn` so `prepare-build` always runs before the associated command. The `prepare-build` target in `apps/shell/project.json` accepts named configurations that map to the correct client JSON, and `build`/`serve` declare it as a dependency via `dependsOn`.
+Use the inferred per-client Nx targets (`prepare-build--<client>`, `build--<client>`, `serve--<client>`, and `serve-static--<client>`) generated from `configs/client-*.json` so `prepare-build--<client>` always runs before the associated build or serve command via `dependsOn`.
 
 Run the demos with:
 
 ```bash
-# Local dev — hardcoded to client-dev.json, no args needed
-nx run shell:serve:dev
+# Local dev — uses configs/client-dev.json
+npx nx run shell:serve:dev
 
-# Prod versioned build — pass the client config name as an argument
-nx run shell:build:production --client=client-prod-v1
+# Prod versioned build — uses the inferred per-client target
+npx nx run shell:build--client-prod-v1:production
 ```
 
-For `serve:dev`, Nx automatically runs `shell:prepare-build:dev` first (hardcoded via `dependsOn`).
+For `serve:dev` (and `serve--client-dev`), Nx automatically runs `shell:prepare-build--client-dev` first via `dependsOn`.
 
-For production builds, `prepare-build` uses `{args.client}` interpolation. Nx forwards `--client` from the `build` target to `prepare-build` via `"params": "forward"` in `dependsOn`, so you can target any client config by name without adding a new configuration entry:
+For production builds, the plugin infers a dedicated `build--<client>` target for every `configs/client-<name>.json` file, so you can target any client config by name without adding manual project configuration:
 
 ```bash
-nx run shell:build:production --client=client-prod-v2
-nx run shell:build:production --client=client-acme
+npx nx run shell:build--client-prod-v2:production
+npx nx run shell:build--client-acme:production
 ```
 
 ### The Demonstration Steps
 
-1. **Show Local Dev DX:** Run `npx nx run shell:serve:dev`. The script skips NPM, generates local workspace imports, and serves the app. The UI will show your "Mainline / Version 2" code. Demonstrate that editing the local code triggers instant hot-reloading.
-2. **Show Strict Versioning & Tree Shaking:** Run `npx nx run shell:build-client --client=client-prod-v1`. Watch the terminal—NPM will actively download the alias from Verdaccio (simulating Nexus). Serve the resulting `dist/apps/shell` folder (e.g., `npx http-server-spa dist/apps/shell/browser`).
+1. **Show Local Dev DX:** Run `npx nx run shell:serve:dev`. The script skips NPM, generates local workspace imports into `tmp/composition/client-dev/app.composition.ts`, and serves the app. The UI will show your "Mainline / Version 2" code. Demonstrate that editing the local code triggers instant hot-reloading.
+2. **Show Strict Versioning & Tree Shaking:** Run `npx nx run shell:build--client-prod-v1:production`. Watch the terminal—NPM will actively download the alias from Verdaccio (simulating Nexus). Serve the resulting `dist/apps/shell/client-prod-v1` folder (e.g., `npx http-server-spa dist/apps/shell/client-prod-v1/browser`, or `npx nx run shell:serve-static--client-prod-v1`).
 3. **The Proof:** The UI will now show your "Version 1" code, proving it pulled from the registry. Furthermore, because Feature B was not in `client-prod-v1.json`, show the team that Feature B is completely missing from the generated routing file and physically absent from the compiled `dist` chunks.

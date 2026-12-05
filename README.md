@@ -34,7 +34,7 @@ NACS transforms your monorepo from a collection of libraries into a governed, sc
 
 1. A **client config JSON** (`configs/*.json`) declares which feature libraries to include and optionally pins each to a specific published version.
 2. A **pre-build script** reads the config, installs any versioned packages as npm aliases, then **discovers** each library's routing metadata and slot contributions from the library's own `package.json` (`nacs-contributions` field).
-3. The script generates `apps/shell/src/app/app.composition.generated.ts` — a single file containing both the top-level feature routes (`generatedRoutes`) and any extension point arrays (e.g. `extAdmin`).
+3. The script generates `tmp/composition/<client>/app.composition.ts` (swapped into the committed `apps/shell/src/app/app.composition.ts` stub via Angular `fileReplacements`) — a single file containing both the top-level feature routes (`generatedRoutes`) and any extension point arrays (e.g. `extAdmin`).
 4. **Angular/esbuild** compiles the shell. Any feature not referenced in the generated routes file is fully tree-shaken from the output bundle. The result is a custom-tailored, client-specific production bundle.
 
 ---
@@ -63,7 +63,7 @@ Two files are auto-generated and **not committed to the repository**:
 
 | File                                              | Generator                    | When to regenerate                                                                      |
 | ------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------------------------- |
-| `apps/shell/src/app/app.composition.generated.ts` | `nx run shell:prepare-build` | After changing `configs/*.json` or a feature's `nacs-contributions`                     |
+| `tmp/composition/<client>/app.composition.ts` | `nx run shell:prepare-build--client-dev` | After changing `configs/*.json` or a feature's `nacs-contributions`                     |
 | `libs/build-tools/nacs-package.schema.json`       | `nx sync`                    | After adding or modifying an `extensionPoints` declaration in any `libs/*/package.json` |
 
 The git hooks installed by `npm run setup` regenerate these files automatically on `git pull` and `git checkout`. CI enforces freshness via `nx sync:check`.
@@ -85,7 +85,7 @@ npx nx run shell:serve:dev
 Targets a specific client config by name. Versioned features are fetched from the registry and installed as npm aliases before the Angular build runs.
 
 ```sh
-npx nx run shell:build:production --client=client-prod-v1
+npx nx run shell:build--client-prod-v1:production
 ```
 
 Replace `client-prod-v1` with any filename (without `.json`) from the `configs/` directory.
@@ -95,8 +95,10 @@ Replace `client-prod-v1` with any filename (without `.json`) from the `configs/`
 After a production build, serve the output with:
 
 ```sh
-npx http-server-spa dist/apps/shell/browser
+npx http-server-spa dist/apps/shell/client-prod-v1/browser
 ```
+
+Or use the inferred static-serve target (`npx nx run shell:serve-static--client-prod-v1`).
 
 ---
 
@@ -151,7 +153,7 @@ Routing metadata (path, export name, nav title, icon) is **not declared in the c
 To add a new client environment, create a new `configs/<client-name>.json` file referencing the schema and run:
 
 ```sh
-npx nx run shell:build:production --client=<client-name>
+npx nx run shell:build--<client-name>:production
 ```
 
 ---
@@ -248,7 +250,7 @@ When the pre-build script runs, it:
 3. Reads `nacs-contributions.primary` (if present) to generate the top-level `generatedRoutes` array — features without `primary` are skipped for route generation
 4. Reads `nacs-contributions.extensions.*` from **all** features (including headless ones) to generate extension point arrays (e.g. `extDashboardWidget`) and `multi: true` providers (e.g. lifecycle-hook handlers)
 
-All generated code is written into a single file: `apps/shell/src/app/app.composition.generated.ts`.
+All generated code is written into a client-isolated file: `tmp/composition/<client>/app.composition.ts` (swapped into the committed `apps/shell/src/app/app.composition.ts` stub via Angular `fileReplacements`).
 
 The shell's `app.routes.ts` imports route arrays and passes them to factory functions at composition time. The shell's `app.config.ts` spreads `generatedProviders` — which includes component/lazy-component token bindings, lifecycle-hook `multi: true` handler registrations, and `APP_INITIALIZER` factory registrations — into the application providers.
 
@@ -299,7 +301,7 @@ export * from './lib/my-feature-admin.routes';
 **Step 4 — Run `prepare-build`:**
 
 ```sh
-npx nx run shell:prepare-build
+npx nx run shell:prepare-build--client-dev
 ```
 
 The admin tab will appear automatically in the Administration panel for any client config that includes this feature. Features that declare no `extensions.admin` entry contribute nothing to the admin panel — omission is the opt-out.
@@ -372,7 +374,7 @@ No TypeScript changes are required in the contributing feature. Add the data arr
 **Step 3 — Run `prepare-build`:**
 
 ```sh
-npx nx run shell:prepare-build
+npx nx run shell:prepare-build--client-dev
 ```
 
 The generated file will contain the inlined array bound to the token:
@@ -457,7 +459,7 @@ Contribute to the built-in `nacs:app-initializer` key. Only `exportName` is requ
 **Step 3 — Run `prepare-build`:**
 
 ```sh
-npx nx run shell:prepare-build
+npx nx run shell:prepare-build--client-dev
 ```
 
 The generated file will contain a static import of the function and a `provideAppInitializer()` call in `generatedProviders`:

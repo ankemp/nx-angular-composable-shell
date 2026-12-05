@@ -74,7 +74,7 @@ Lifecycle-hook items only require `exportName` — no `title`, `icon`, or `path`
 **Step 4 — Run `prepare-build`:**
 
 ```sh
-npx nx run shell:prepare-build
+npx nx run shell:prepare-build--client-dev
 ```
 
 The generated composition file will include:
