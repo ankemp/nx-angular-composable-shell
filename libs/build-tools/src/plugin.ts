@@ -1,16 +1,24 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {
+  type CreateDependencies,
+  type CreateDependenciesContext,
   type CreateNodes,
+  DependencyType,
+  type RawProjectGraphDependency,
   type TargetConfiguration,
   createNodesFromFiles,
   logger,
   readJsonFile,
+  validateDependency,
 } from '@nx/devkit';
 import {
   defaultCompositionOutputFile,
   resolveLibRootFromTsPath,
 } from './lib/paths';
+
+const DEFAULT_CLIENT_CONFIG = 'configs/client-dev.json';
+const SHELL_PROJECT_ROOT = 'apps/shell';
 
 interface ClientFeatureEntry {
   module: string;
@@ -23,25 +31,28 @@ interface TsConfigBase {
   };
 }
 
+function readTsConfigPaths(workspaceRoot: string): Record<string, string[]> {
+  const tsconfigPath = path.join(workspaceRoot, 'tsconfig.base.json');
+  if (!fs.existsSync(tsconfigPath)) {
+    return {};
+  }
+  try {
+    return readJsonFile<TsConfigBase>(tsconfigPath).compilerOptions?.paths ?? {};
+  } catch (error) {
+    logger.warn(
+      `Failed to parse ${tsconfigPath}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return {};
+  }
+}
+
 function resolveLocalFeatureInputs(
   features: ClientFeatureEntry[],
   workspaceRoot: string,
 ): string[] {
-  const tsconfigPath = path.join(workspaceRoot, 'tsconfig.base.json');
-  let paths: Record<string, string[]> = {};
-  if (fs.existsSync(tsconfigPath)) {
-    try {
-      paths =
-        readJsonFile<TsConfigBase>(tsconfigPath).compilerOptions?.paths ?? {};
-    } catch (error) {
-      logger.warn(
-        `Failed to parse ${tsconfigPath} while inferring feature inputs: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-      return [];
-    }
-  }
+  const paths = readTsConfigPaths(workspaceRoot);
 
   const inputs: string[] = [];
   for (const feature of features) {
@@ -270,3 +281,87 @@ export const createNodes: CreateNodes = [
     );
   },
 ];
+
+/**
+ * Derives implicit project-graph dependencies from `apps/shell` to each local
+ * feature project listed in `configFilePath` (defaulting to
+ * `configs/client-dev.json`).
+ */
+export function buildClientDependencies(
+  context: CreateDependenciesContext,
+  configFilePath: string = DEFAULT_CLIENT_CONFIG,
+): RawProjectGraphDependency[] {
+  const fullConfigPath = path.join(context.workspaceRoot, configFilePath);
+  if (!fs.existsSync(fullConfigPath)) {
+    return [];
+  }
+
+  let rawManifest: unknown;
+  try {
+    rawManifest = readJsonFile(fullConfigPath);
+  } catch (error) {
+    logger.warn(
+      `Failed to parse ${configFilePath} while deriving shell dependencies: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return [];
+  }
+
+  const features = parseClientFeatures(rawManifest, configFilePath);
+  if (!features || features.length === 0) {
+    return [];
+  }
+
+  const projectByRoot = new Map<string, string>();
+  for (const [projectName, projectConfig] of Object.entries(context.projects)) {
+    projectByRoot.set(projectConfig.root.replace(/\\/g, '/'), projectName);
+  }
+
+  const sourceProject = projectByRoot.get(SHELL_PROJECT_ROOT);
+  if (!sourceProject) {
+    return [];
+  }
+
+  const paths = readTsConfigPaths(context.workspaceRoot);
+  const seenTargets = new Set<string>();
+  const dependencies: RawProjectGraphDependency[] = [];
+
+  for (const feature of features) {
+    if (feature.version) {
+      continue;
+    }
+    const tsPath = paths[feature.module]?.[0];
+    if (!tsPath) {
+      continue;
+    }
+    const libRoot = resolveLibRootFromTsPath(tsPath);
+    const targetProject = projectByRoot.get(libRoot);
+    if (
+      !targetProject ||
+      targetProject === sourceProject ||
+      seenTargets.has(targetProject)
+    ) {
+      continue;
+    }
+    seenTargets.add(targetProject);
+
+    const dep: RawProjectGraphDependency = {
+      source: sourceProject,
+      target: targetProject,
+      type: DependencyType.implicit,
+    };
+    validateDependency(dep, context);
+    dependencies.push(dep);
+  }
+
+  return dependencies;
+}
+
+/**
+ * Nx 24 plugin hook emitting implicit dependencies from `apps/shell` to the
+ * local features configured in `configs/client-dev.json`.
+ */
+export const createDependencies: CreateDependencies = (_options, context) => {
+  return buildClientDependencies(context);
+};
