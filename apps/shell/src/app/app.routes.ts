@@ -1,6 +1,6 @@
 import { Route } from '@angular/router';
 
-import { generatedRoutes, extAdmin } from './app.composition.generated';
+import { generatedRoutes, extAdmin } from './app.composition';
 
 const coreRoutes: Route[] = [
   {

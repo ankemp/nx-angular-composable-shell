@@ -4,7 +4,6 @@
 dist
 tmp
 out-tsc
-apps/shell/src/app/app.composition.generated.ts
 libs/build-tools/nacs-package.schema.json
 
 # dependencies

@@ -5,7 +5,7 @@ import {
 import { provideRouter, TitleStrategy } from '@angular/router';
 import { AppTitleStrategy } from './app-title.strategy';
 import { appRoutes } from './app.routes';
-import { generatedProviders } from './app.composition.generated';
+import { generatedProviders } from './app.composition';
 
 export const appConfig: ApplicationConfig = {
   providers: [
