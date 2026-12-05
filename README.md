@@ -61,12 +61,12 @@ npm run setup
 
 Generated composition and schema files are **not committed to the repository** (`apps/shell/src/app/app.composition.ts` is committed as an empty fallback stub so a fresh checkout type-checks):
 
-| File                                            | Generator                                 | When to regenerate                                                                        |
-| ----------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `tmp/composition/<client>/app.composition.ts`   | `nx run shell:prepare-build--<client>`    | Automatically before `build--<client>` / `serve--<client>`, or manually after config edits |
-| `libs/build-tools/nacs-package.schema.json`     | `nx sync`                                 | After adding or modifying an `extensionPoints` declaration in any `libs/**/package.json`  |
+| File                                          | Generator                              | When to regenerate                                                                         |
+| --------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `tmp/composition/<client>/app.composition.ts` | `nx run shell:prepare-build--<client>` | Automatically before `build--<client>` / `serve--<client>`, or manually after config edits |
+| `libs/build-tools/nacs-package.schema.json`   | `nx sync`                              | After adding or modifying an `extensionPoints` declaration in any `libs/**/package.json`   |
 
-The git hooks installed by `npm run setup` regenerate these files automatically on `git pull` and `git checkout`. CI enforces freshness via `nx sync:check`.
+The git hooks installed by `npm run setup` regenerate these files automatically on `git pull` and `git checkout`, and CI (plus Nx Cloud agents) regenerates them on fresh checkouts via `npx nx sync`.
 
 ---
 
@@ -231,15 +231,15 @@ The key properties of headless features:
 
 Extension points are declared by **consumer** libs (e.g. `core-admin`, `feature-dashboard`, `shell-nav`, `shell-lifecycle`) via `nacs-contributions.extensionPoints` in their `package.json`. Each extension point has an `itemType` that controls how `prepare-build` generates code for that slot.
 
-| `itemType`       | Import emitted                                | DI provider pattern                                                      | Status         | Example use cases                                                                                         |
-| ---------------- | --------------------------------------------- | ------------------------------------------------------------------------ | -------------- | --------------------------------------------------------------------------------------------------------- |
-| `route`          | None — lazy `loadChildren` lambda             | None (consumed directly by router)                                       | ✅ Implemented | Admin panel tabs, user settings sections, onboarding wizard steps                                         |
-| `component`      | Static class import                           | `{ provide: TOKEN, useValue: [...] }`                                    | ✅ Implemented | Dashboard widgets, sidebar nav badges, contextual help panels                                             |
-| `lazy-component` | Dynamic `import()` factory (no static import) | `{ provide: TOKEN, useValue: [{ load: () => import(...) }] }`            | ✅ Implemented | Heavy chart/editor widgets, map views — split into their own chunk even when the feature is in config     |
-| `lifecycle-hook` | Static function import                        | `{ provide: TOKEN, useValue: fn, multi: true }` per contributor          | ✅ Implemented | Logout cleanup, session expiry handling, tenant switch teardown                                           |
-| `multi-provider` | Static class import                           | `{ provide: TOKEN, useClass: X, multi: true }` per contributor           | 🔲 Planned     | Global search providers, telemetry adapters, notification handlers                                        |
-| `value`          | **None** — data inlined from `package.json`   | `{ provide: TOKEN, useValue: [...] }`                                    | ✅ Implemented | Help topic registrations, permission/capability declarations, i18n namespace registrations, feature flags |
-| `initializer`    | Static function import                        | `provideAppInitializer(fn)`                                              | ✅ Implemented | Pre-fetch feature config, register service workers, warm caches before app renders                        |
+| `itemType`       | Import emitted                                | DI provider pattern                                             | Status         | Example use cases                                                                                         |
+| ---------------- | --------------------------------------------- | --------------------------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------- |
+| `route`          | None — lazy `loadChildren` lambda             | None (consumed directly by router)                              | ✅ Implemented | Admin panel tabs, user settings sections, onboarding wizard steps                                         |
+| `component`      | Static class import                           | `{ provide: TOKEN, useValue: [...] }`                           | ✅ Implemented | Dashboard widgets, sidebar nav badges, contextual help panels                                             |
+| `lazy-component` | Dynamic `import()` factory (no static import) | `{ provide: TOKEN, useValue: [{ load: () => import(...) }] }`   | ✅ Implemented | Heavy chart/editor widgets, map views — split into their own chunk even when the feature is in config     |
+| `lifecycle-hook` | Static function import                        | `{ provide: TOKEN, useValue: fn, multi: true }` per contributor | ✅ Implemented | Logout cleanup, session expiry handling, tenant switch teardown                                           |
+| `multi-provider` | Static class import                           | `{ provide: TOKEN, useClass: X, multi: true }` per contributor  | 🔲 Planned     | Global search providers, telemetry adapters, notification handlers                                        |
+| `value`          | **None** — data inlined from `package.json`   | `{ provide: TOKEN, useValue: [...] }`                           | ✅ Implemented | Help topic registrations, permission/capability declarations, i18n namespace registrations, feature flags |
+| `initializer`    | Static function import                        | `provideAppInitializer(fn)`                                     | ✅ Implemented | Pre-fetch feature config, register service workers, warm caches before app renders                        |
 
 **Key distinction between `component` and `multi-provider`:** `component` contributions are plain objects in an array — the shell renders them but they cannot inject other services themselves. `multi-provider` contributions are DI-resolved class instances, enabling each contributor to declare its own `deps` and participate fully in Angular's dependency injection graph.
 

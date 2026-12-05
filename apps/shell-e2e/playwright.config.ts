@@ -11,7 +11,9 @@ export default defineConfig({
     trace: 'on-first-retry',
   },
   webServer: {
-    command: 'npx nx run shell:serve',
+    command: process.env['CI']
+      ? 'npx nx run shell:serve-static'
+      : 'npx nx run shell:serve',
     url: baseURL,
     reuseExistingServer: true,
     cwd: workspaceRoot,
