@@ -8,6 +8,7 @@ import {
   validateTsconfigBase,
   type NacsPackageJson,
 } from './schemas';
+import { resolveLibRootFromTsPath } from './paths';
 
 export function resolvePackageJson(
   module: string,
@@ -34,8 +35,7 @@ export function resolvePackageJson(
       );
     }
     // modulePaths[0] is e.g. "libs/feature-a/src/index.ts"
-    // dirname twice: src/index.ts → src → libs/feature-a (the package root)
-    pkgDir = path.join(root, path.dirname(path.dirname(modulePaths[0])));
+    pkgDir = path.join(root, resolveLibRootFromTsPath(modulePaths[0]));
   }
 
   if (!fs.existsSync(pkgDir)) {

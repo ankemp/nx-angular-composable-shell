@@ -6,6 +6,10 @@
       "type": "string",
       "description": "The client config name to use (without .json extension, e.g. 'client-dev').",
       "default": "client-dev"
+    },
+    "outputFile": {
+      "type": "string",
+      "description": "Workspace-relative or absolute path for the emitted composition file. Defaults to tmp/composition/<client>/app.composition.ts."
     }
   }
 }

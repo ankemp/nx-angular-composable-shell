@@ -26,6 +26,10 @@ import {
   type ResolvedPrimaryFeature,
 } from './schemas';
 import { resolvePackageJson } from './resolve';
+import {
+  defaultCompositionOutputFile,
+  resolveLibRootFromTsPath,
+} from './paths';
 import { emitComposition } from './emit';
 
 function isAlreadyInstalled(
@@ -74,7 +78,11 @@ function installVersionedPackages(
   }
 }
 
-export function runPrepareBuild(client: string, root: string): void {
+export function runPrepareBuild(
+  client: string,
+  root: string,
+  outputFile?: string,
+): void {
   const configPath = path.join(root, 'configs', `${client}.json`);
   const config = validateClientConfig(readJsonFile(configPath), configPath);
 
@@ -270,7 +278,7 @@ export function runPrepareBuild(client: string, root: string): void {
     tsconfigForDiscovery.compilerOptions?.paths ?? {},
   )) {
     if (configModuleNames.has(moduleName)) continue; // config-driven feature, already handled
-    const pkgDir = path.join(root, path.dirname(path.dirname(pathArr[0])));
+    const pkgDir = path.join(root, resolveLibRootFromTsPath(pathArr[0]));
     if (!fs.existsSync(path.join(pkgDir, 'package.json'))) continue;
     const pkg = validateNacsPackageJson(
       readPackageJson(pkgDir),
@@ -487,10 +495,11 @@ export function runPrepareBuild(client: string, root: string): void {
   }
 
   // --- Emit ---
-  const outputPath = path.join(
-    root,
-    'apps/shell/src/app/app.composition.generated.ts',
-  );
+  const outputPath = outputFile
+    ? path.isAbsolute(outputFile)
+      ? outputFile
+      : path.join(root, outputFile)
+    : path.join(root, defaultCompositionOutputFile(client));
   emitComposition(
     resolvedPrimaryFeatures,
     collectedExtPoints,

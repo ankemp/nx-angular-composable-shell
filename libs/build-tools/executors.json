@@ -3,7 +3,7 @@
     "prepare-build": {
       "implementation": "./src/executors/prepare-build/executor",
       "schema": "./src/executors/prepare-build/schema.json",
-      "description": "Generates app.composition.generated.ts from client config and library package.json metadata."
+      "description": "Generates a client-isolated app.composition.ts (default tmp/composition/<client>/app.composition.ts) from client config and library package.json metadata."
     },
     "sync-schema": {
       "implementation": "./src/executors/sync-schema/executor",

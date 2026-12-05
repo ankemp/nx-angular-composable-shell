@@ -1499,3 +1499,42 @@ describe('runPrepareBuild — extension point edge cases', () => {
     expect(initExt!.contributions).toHaveLength(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// outputFile resolution
+// ---------------------------------------------------------------------------
+describe('outputFile resolution', () => {
+  beforeEach(() => {
+    mockResolvePackageJson.mockReturnValue(
+      makeFeaturePkg('@nacs/feature-a', {
+        path: 'feature-a',
+        exportName: 'featureARoutes',
+        title: 'Feature A',
+        icon: 'home',
+      }) as ReturnType<typeof resolvePackageJson>,
+    );
+  });
+
+  it('defaults output path to tmp/composition/<client>/app.composition.ts', () => {
+    runPrepareBuild('client-dev', ROOT);
+    expect(mockEmitComposition).toHaveBeenCalledTimes(1);
+    const [, , outputPath] = mockEmitComposition.mock.calls[0];
+    expect(outputPath).toBe(
+      '/workspace/tmp/composition/client-dev/app.composition.ts',
+    );
+  });
+
+  it('resolves relative outputFile against workspace root', () => {
+    runPrepareBuild('client-dev', ROOT, 'tmp/custom/out.ts');
+    expect(mockEmitComposition).toHaveBeenCalledTimes(1);
+    const [, , outputPath] = mockEmitComposition.mock.calls[0];
+    expect(outputPath).toBe('/workspace/tmp/custom/out.ts');
+  });
+
+  it('preserves absolute outputFile as-is', () => {
+    runPrepareBuild('client-dev', ROOT, '/abs/out.ts');
+    expect(mockEmitComposition).toHaveBeenCalledTimes(1);
+    const [, , outputPath] = mockEmitComposition.mock.calls[0];
+    expect(outputPath).toBe('/abs/out.ts');
+  });
+});

@@ -28,9 +28,7 @@
       }
     },
     "@angular/build:application": {
-      "cache": true,
-      "dependsOn": ["^build"],
-      "inputs": ["production", "^production"]
+      "cache": true
     },
     "@nx/angular:package": {
       "cache": true,
@@ -80,6 +78,9 @@
       "options": {
         "targetName": "test"
       }
+    },
+    {
+      "plugin": "./libs/build-tools/src/plugin.ts"
     }
   ],
   "nxCloudId": "6b1455c3fa6330e1f6dc3ecc"

@@ -1,106 +1,94 @@
-# The Definitive Guide: Nx Angular Build-Time White-Labeling & Versioning (Production Parity Edition)
+# Nx Angular Build-Time White-Labeling & Versioning Guide
 
 ## Architectural Overview
 
-This POC demonstrates how to maintain a single monorepo while deploying highly customized, version-locked Angular applications to different clients.
+This POC shows how to maintain a single Nx monorepo while deploying customized, version-locked Angular applications to different clients:
 
-1. **The Source of Truth:** Client-specific JSON files dictate which features and versions a client receives.
-2. **The Registry & Release:** Features are published to a private registry (Verdaccio, simulating Nexus) using native `nx release` commands and `.npmrc` routing.
-3. **The Pre-Build Engine:** A Node.js script reads the JSON config. For versioned features, it dynamically installs them into `node_modules` under an **alias**. For unversioned features, it relies on local workspace code. It then writes an `app.composition.generated.ts` file.
-4. **The Build:** Angular compiles the shell using `esbuild`. The compiler natively tree-shakes any feature not included in the generated route file, guaranteeing dead-code elimination.
+1. **Client manifests (`configs/client-*.json`):** Each JSON file declares which feature libraries a client receives and optional version pins or nav overrides.
+2. **Registry and release:** Feature libraries are published to a private registry (Verdaccio, simulating Nexus) using `nx release` and `.npmrc` scope routing.
+3. **Pre-build engine (`@nacs/build-tools`):** An Nx `createNodes` plugin (`libs/build-tools/src/plugin.ts`) infers per-client targets from `configs/client-*.json`. The `prepare-build--<client>` target installs any versioned packages as npm aliases, checks peer dependencies, and writes `tmp/composition/<client>/app.composition.ts`.
+4. **Angular build:** Each `build--<client>` target swaps `tmp/composition/<client>/app.composition.ts` into the committed `apps/shell/src/app/app.composition.ts` stub using Angular `fileReplacements`, outputs to `dist/apps/shell/<client>`, and tree-shakes any unreferenced feature from the bundle.
 
 ---
 
 ## Phase 1: Workspace & Library Setup
 
-First, scaffold the integrated monorepo and create the feature libraries explicitly in the `libs/` directory.
+Scaffold the integrated monorepo and create publishable feature libraries under `libs/`:
 
-1. **Initialize the Monorepo:**
+1. **Initialize the monorepo:**
    ```bash
    npx create-nx-workspace@latest nx-angular-composeable-shell --preset=angular-monorepo --appName=shell --standaloneApi
-   ```
-2. **Navigate into the workspace:**
-   ```bash
    cd nx-angular-composeable-shell
    ```
-3. **Generate Publishable Features:**
-
+2. **Generate publishable features:**
    ```bash
    npx nx g @nx/angular:lib --name=feature-a --directory=libs/feature-a --routing --standalone --publishable --importPath="@nacs/feature-a"
-
    npx nx g @nx/angular:lib --name=feature-b --directory=libs/feature-b --routing --standalone --publishable --importPath="@nacs/feature-b"
-
    npx nx g @nx/angular:lib --name=feature-dashboard --directory=libs/feature-dashboard --routing --standalone --publishable --importPath="@nacs/feature-dashboard"
    ```
-
-4. **Add Identifiable UI:**
-   Open `libs/feature-a/src/lib/feature-a/feature-a.component.ts` (and B). Add a distinct background color and hardcoded text like _"Feature A - Version 1"_. Export these component routes in the libraries' `index.ts`.
+3. **Add identifiable UI and `nacs-contributions`:**
+   Update each feature component with distinct UI (for example, `"Feature A - Version 1"`), export its routes from `src/index.ts`, and declare `nacs-contributions.primary` in the library's `package.json`.
 
 ---
 
 ## Phase 2: Production Parity Registry Setup (Nexus Simulation)
 
-You will use Verdaccio to simulate Nexus and configure Nx to publish to it automatically.
+Use Verdaccio to simulate Nexus and configure `nx release` to publish to it.
 
-1. **Configure the Registry Route (`.npmrc`):**
-   Create a `.npmrc` file at the root of your workspace. This tells all npm and Nx commands to route packages with the `@nacs` scope to your local registry instead of the public internet. _(In production, you'll change this URL to your real Nexus)._
-
+1. **Configure the registry route (`.npmrc`):**
+   Route `@nacs` packages to the local registry (replace with your Nexus URL in production):
    ```text
    @nacs:registry=http://localhost:4873/
    ```
-
 2. **Configure Nx Release (`nx.json`):**
-   Open your root `nx.json` and add the release configuration block so Nx knows to version and publish these libraries independently.
-
    ```json
    {
-     // ... rest of nx.json
      "release": {
-       "projects": ["feature-a", "feature-b"],
+       "projects": ["feature-a", "feature-b", "feature-dashboard", "feature-telemetry"],
        "projectsRelationship": "independent"
      }
    }
    ```
-
-3. **Start the Registry:** In a separate terminal, run `npx nx local-registry`. Leave this running.
-
-4. **Publish Version 1.0.0:**
-   Commit your current code to Git (Nx Release requires a clean working tree). Then, run the native release command:
-
+3. **Start the registry:** Run `npx nx local-registry` in a separate terminal.
+4. **Publish version 1.0.0:**
+   Commit your changes (Nx Release requires a clean working tree), then run:
    ```bash
    npx nx release --first-release
    ```
-
-   _Nx will automatically version `feature-a` and `feature-b` to `0.0.0` or `1.0.0` (depending on config), run the builds, and publish them to Verdaccio._ Take note of the exact version number it outputs.
-
-5. **Advance the Codebase to V2:**
-   Go back to your source code in `libs/feature-a/src/...`. Change the text to _"Feature A - Mainline / Version 2"_ and change the color. **Do not publish this.** This represents your active, unreleased work.
+   Note the published version numbers.
+5. **Advance local source to V2:**
+   Update `libs/feature-a/src/...` to display `"Feature A - Mainline / Version 2"` without publishing it. This represents unreleased local work.
 
 ---
 
 ## Phase 3: Client Configurations
 
-Create a `configs/` folder at the root of your workspace to hold the JSON manifests.
+Client manifests live in `configs/client-*.json` and validate against `configs/client-config.schema.json`. Routing metadata (`path`, `exportName`, `title`, `icon`) lives in each feature library's `package.json` under `nacs-contributions`, not in the client manifest.
 
-**`configs/client-dev.json`** (Local Dev: No versions, uses local source)
+**`configs/client-dev.json`** (local dev: no versions, uses workspace source):
 
 ```json
 {
-  "clientId": "client-dev",
+  "$schema": "./client-config.schema.json",
+  "clientId": "dev",
   "features": [
-    { "path": "feature-a", "module": "@nacs/feature-a", "exportName": "featureARoutes", "title": "Dashboard", "icon": "home" },
-    { "path": "feature-b", "module": "@nacs/feature-b", "exportName": "featureBRoutes", "title": "Reports", "icon": "chart" }
+    { "module": "@nacs/feature-dashboard" },
+    { "module": "@nacs/feature-a" },
+    { "module": "@nacs/feature-b" },
+    { "module": "@nacs/feature-telemetry" }
   ]
 }
 ```
 
-**`configs/client-prod-v1.json`** (Prod App: Forces V1 from the registry)
-_(Note: Ensure the `"version"` matches whatever `nx release --first-release` outputted)._
+**`configs/client-prod-v1.json`** (production: pins `feature-a` to `1.0.0` from the registry):
 
 ```json
 {
+  "$schema": "./client-config.schema.json",
   "clientId": "client-prod-v1",
-  "features": [{ "path": "feature-a", "module": "@nacs/feature-a", "version": "1.0.0", "exportName": "featureARoutes", "title": "Dashboard", "icon": "home" }]
+  "features": [
+    { "module": "@nacs/feature-a", "version": "1.0.0" }
+  ]
 }
 ```
 
@@ -108,97 +96,85 @@ _(Note: Ensure the `"version"` matches whatever `nx release --first-release` out
 
 ## Phase 4: The Pre-Build Engine (`libs/build-tools`)
 
-The pre-build logic lives in `libs/build-tools` — an internal Nx library that exposes a custom Nx executor (`@nacs/build-tools:prepare-build`). It reads the client JSON config, performs npm aliasing for versioned features, and generates `app.composition.generated.ts` using a TypeScript AST (ts-morph) rather than string concatenation.
+`libs/build-tools` exposes the `@nacs/build-tools:prepare-build` executor, the `@nacs/build-tools:sync-schema` generator/executor, and the Nx 24 `createNodes` plugin (`libs/build-tools/src/plugin.ts`).
 
-The library is split into focused modules:
-
-```
+```text
 libs/build-tools/
   src/
+    plugin.ts           Nx 24 createNodes plugin inferring per-client targets from configs/client-*.json
     lib/
-      schemas.ts        — Zod schemas + validation for package.json, client config, tsconfig
-      resolve.ts        — Resolves a feature module's package.json from tsconfig paths or node_modules
-      emit.ts           — ts-morph AST emission of app.composition.generated.ts
-      prepare-build.ts  — Orchestration: reads config, discovers extension points, calls emit
+      paths.ts          Shared path helpers for composition outputs and library root resolution
+      schemas.ts        Zod schemas and validation for package.json, client config, and tsconfig
+      resolve.ts        Resolves a feature module's package.json from tsconfig paths or node_modules
+      emit.ts           ts-morph AST emission of tmp/composition/<client>/app.composition.ts
+      prepare-build.ts  Orchestration: reads config, discovers extension points, calls emit
     executors/
       prepare-build/
-        executor.ts     — Nx executor entry point
-        schema.json     — { "client": { "type": "string", "default": "client-dev" } }
-  executors.json        — Registers the executor under @nacs/build-tools
-  package.json          — { "name": "@nacs/build-tools", "executors": "./executors.json" }
+        executor.ts     Nx executor entry point
+        schema.json     { client (default "client-dev"), outputFile? }
+  executors.json        Registers prepare-build and sync-schema under @nacs/build-tools
+  package.json          { "name": "@nacs/build-tools", "executors": "./executors.json" }
 ```
 
-The executor is wired into `apps/shell/project.json`:
+For each `configs/client-*.json` manifest (skipping `*.schema.json`), `plugin.ts` infers four targets on `apps/shell`:
 
-```json
-"prepare-build": {
-  "executor": "@nacs/build-tools:prepare-build",
-  "inputs": [
-    "{workspaceRoot}/configs/*.json",
-    "{workspaceRoot}/libs/build-tools/src/**/*.ts"
-  ],
-  "outputs": [
-    "{workspaceRoot}/apps/shell/src/app/app.composition.generated.ts"
-  ],
-  "options": { "client": "client-dev" }
-}
-```
+- **`prepare-build--<client>`**: Runs `@nacs/build-tools:prepare-build` with `outputFile: "tmp/composition/<client>/app.composition.ts"`. Its inputs are `configs/<client>.json`, `configs/client-config.schema.json`, `package.json`, `tsconfig.base.json`, `libs/build-tools/src/**/*.ts`, and `libs/**/package.json`. Caching is disabled (`cache: false`) when any feature pins a `version` because `npm install --no-save` mutates root `node_modules`.
+- **`build--<client>`**: Runs `@angular/build:application` with `dependsOn: ["prepare-build--<client>", "^build"]`, `fileReplacements` swapping `apps/shell/src/app/app.composition.ts` with `tmp/composition/<client>/app.composition.ts`, isolated output `dist/apps/shell/<client>`, `{ dependentTasksOutputFiles: "**/app.composition.ts", transitive: false }`, and inputs scoped to only the local feature libraries in that client's manifest.
+- **`serve--<client>`**: Runs `@angular/build:dev-server` depending on `prepare-build--<client>`.
+- **`serve-static--<client>`**: Runs `@nx/web:file-server` with `dependsOn: ["build--<client>"]`, `staticFilePath: "dist/apps/shell/<client>/browser"`, `spa: true`, and `watch: false`.
 
-This gives full Nx caching: the executor only re-runs when the client configs or the build-tools source changes.
-
-_Note: Add `apps/shell/src/app/app.composition.generated.ts` to your `.gitignore`._
+`tmp/composition/<client>/app.composition.ts` is ignored via `tmp` in `.gitignore`. Because each client writes to its own composition file and `dist/apps/shell/<client>` directory, multiple clients can build in parallel without file races, and changing a feature excluded from a client manifest does not invalidate that client's build.
 
 ---
 
 ## Phase 5: Shell Application Architecture
 
-Wire up the shell to consume the generated routes and power the UI.
+`apps/shell/src/app/app.composition.ts` is committed as a minimal empty stub exporting `generatedRoutes`, `extAdmin`, and `generatedProviders`. This keeps `tsc` and IDE type-checking green on a fresh clone before any build runs, without creating static project-graph edges to optional features.
 
-**1. The Main Routing File** (`apps/shell/src/app/app.routes.ts`):
+**1. Routing (`apps/shell/src/app/app.routes.ts`):**
 
 ```typescript
 import { Route } from '@angular/router';
-import { generatedRoutes } from './app.composition.generated';
-import { ShellLayoutComponent } from './layout/shell-layout.component';
 
-export const appRoutes: Route[] = [
+import { generatedRoutes, extAdmin } from './app.composition';
+
+const coreRoutes: Route[] = [
   {
-    path: '',
-    component: ShellLayoutComponent,
-    children: [...generatedRoutes],
+    path: 'admin',
+    loadChildren: () =>
+      import('@nacs/core-admin').then((m) => m.coreAdminRoutes(extAdmin)),
+    data: { title: 'Admin', excludeFromMenu: true },
   },
 ];
+
+export const appRoutes: Route[] = [...coreRoutes, ...generatedRoutes];
 ```
 
-**2. The Dynamic Sidebar** (`apps/shell/src/app/layout/sidebar.ts`):
+**2. Application providers (`apps/shell/src/app/app.config.ts`):**
+`app.config.ts` imports `generatedProviders` from `./app.composition` and spreads `...generatedProviders` into `ApplicationConfig.providers`.
+
+**3. Navigation chrome (`libs/shell-nav`):**
+The sidebar component reads route metadata (`data.title`, `data.icon`, `data.excludeFromMenu`) from Angular's router configuration and renders nav badge extensions contributed via `@nacs/shell-nav`.
 
 ---
 
 ## Phase 6: Orchestration & Execution
 
-Use Nx project targets with `dependsOn` so `prepare-build` always runs before the associated command. The `prepare-build` target in `apps/shell/project.json` accepts named configurations that map to the correct client JSON, and `build`/`serve` declare it as a dependency via `dependsOn`.
-
-Run the demos with:
+Default `build`, `serve`, and `serve-static` targets in `apps/shell/project.json` delegate to `client-dev` (with `params: "forward"` on `build` so flags like `--sourceMap=true` pass through). For other clients, run the inferred `build--<client>`, `serve--<client>`, or `serve-static--<client>` target directly:
 
 ```bash
-# Local dev — hardcoded to client-dev.json, no args needed
-nx run shell:serve:dev
+# Local dev (uses configs/client-dev.json)
+npx nx run shell:serve:dev
 
-# Prod versioned build — pass the client config name as an argument
-nx run shell:build:production --client=client-prod-v1
+# Single production client build
+npx nx run shell:build--client-prod-v1:production
+
+# Parallel multi-client builds
+npx nx run-many -t build--client-dev build--client-no-dashboard build--client-no-telemetry -p shell
 ```
 
-For `serve:dev`, Nx automatically runs `shell:prepare-build:dev` first (hardcoded via `dependsOn`).
+### Demonstration Steps
 
-For production builds, `prepare-build` uses `{args.client}` interpolation. Nx forwards `--client` from the `build` target to `prepare-build` via `"params": "forward"` in `dependsOn`, so you can target any client config by name without adding a new configuration entry:
-
-```bash
-nx run shell:build:production --client=client-prod-v2
-nx run shell:build:production --client=client-acme
-```
-
-### The Demonstration Steps
-
-1. **Show Local Dev DX:** Run `npx nx run shell:serve:dev`. The script skips NPM, generates local workspace imports, and serves the app. The UI will show your "Mainline / Version 2" code. Demonstrate that editing the local code triggers instant hot-reloading.
-2. **Show Strict Versioning & Tree Shaking:** Run `npx nx run shell:build-client --client=client-prod-v1`. Watch the terminal—NPM will actively download the alias from Verdaccio (simulating Nexus). Serve the resulting `dist/apps/shell` folder (e.g., `npx http-server-spa dist/apps/shell/browser`).
-3. **The Proof:** The UI will now show your "Version 1" code, proving it pulled from the registry. Furthermore, because Feature B was not in `client-prod-v1.json`, show the team that Feature B is completely missing from the generated routing file and physically absent from the compiled `dist` chunks.
+1. **Local dev:** Run `npx nx run shell:serve:dev`. `prepare-build--client-dev` skips npm installs, writes local workspace imports to `tmp/composition/client-dev/app.composition.ts`, and serves the app with live reload.
+2. **Versioned production build:** Run `npx nx run shell:build--client-prod-v1:production`. Watch npm install the aliased V1 package from Verdaccio, then serve the isolated output with `npx nx run shell:serve-static--client-prod-v1` (or `npx http-server-spa dist/apps/shell/client-prod-v1/browser`).
+3. **Tree-shaking proof:** The UI displays Version 1 of Feature A, and any feature omitted from `client-prod-v1.json` is absent from both `tmp/composition/client-prod-v1/app.composition.ts` and `dist/apps/shell/client-prod-v1`.

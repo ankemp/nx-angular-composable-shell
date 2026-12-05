@@ -25,7 +25,28 @@ describe('prepareBuildExecutor', () => {
     mockRunPrepareBuild.mockReturnValue(undefined);
     const result = await prepareBuildExecutor({ client: 'dev' }, context);
     expect(result).toEqual({ success: true });
-    expect(mockRunPrepareBuild).toHaveBeenCalledWith('dev', '/workspace');
+    expect(mockRunPrepareBuild).toHaveBeenCalledWith(
+      'dev',
+      '/workspace',
+      undefined,
+    );
+  });
+
+  it('forwards options.outputFile to runPrepareBuild when provided', async () => {
+    mockRunPrepareBuild.mockReturnValue(undefined);
+    const result = await prepareBuildExecutor(
+      {
+        client: 'client-dev',
+        outputFile: 'tmp/composition/client-dev/app.composition.ts',
+      },
+      context,
+    );
+    expect(result).toEqual({ success: true });
+    expect(mockRunPrepareBuild).toHaveBeenCalledWith(
+      'client-dev',
+      '/workspace',
+      'tmp/composition/client-dev/app.composition.ts',
+    );
   });
 
   it('returns failure and logs fatal for NacsGovernanceError', async () => {
