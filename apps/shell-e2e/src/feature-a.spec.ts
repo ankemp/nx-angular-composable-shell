@@ -1,4 +1,10 @@
+// @nx-ignore-server-inputs
 import { expect, test } from '@playwright/test';
+import {
+  FEATURE_A_BATCH_MAX,
+  FEATURE_A_BATCH_MIN,
+  FEATURE_A_VERSION,
+} from '@nacs/feature-a/constants';
 
 test.describe('Feature A', () => {
   test('renders Feature A details and stat blocks', async ({ page }) => {
@@ -7,7 +13,9 @@ test.describe('Feature A', () => {
     await expect(
       page.getByRole('heading', { level: 2, name: 'Feature A' }),
     ).toBeVisible();
-    await expect(page.locator('.feature-version')).toHaveText('v2.0.0');
+    await expect(page.locator('.feature-version')).toHaveText(
+      FEATURE_A_VERSION,
+    );
     await expect(page.locator('.feature-badge')).toHaveText('A');
     await expect(page.locator('.feature-description')).toContainText(
       'standalone micro-frontend module',
@@ -67,8 +75,8 @@ test.describe('Feature A', () => {
     const afterBadge = parseInt((await navBadge.textContent()) ?? '0', 10);
     const delta = afterRecords - beforeRecords;
 
-    expect(delta).toBeGreaterThanOrEqual(10);
-    expect(delta).toBeLessThanOrEqual(59);
+    expect(delta).toBeGreaterThanOrEqual(FEATURE_A_BATCH_MIN);
+    expect(delta).toBeLessThanOrEqual(FEATURE_A_BATCH_MAX);
     expect(afterBadge - beforeBadge).toBe(delta);
 
     await page.getByRole('link', { name: /Dashboard/ }).click();

@@ -1,3 +1,4 @@
+// @nx-depends-on: core-admin, feature-a, feature-b
 import { expect, test } from '@playwright/test';
 
 test.describe('Core Admin and composed extensions', () => {

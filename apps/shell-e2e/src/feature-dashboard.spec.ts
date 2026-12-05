@@ -1,3 +1,4 @@
+// @nx-depends-on: feature-dashboard, feature-a, feature-b, feature-telemetry
 import { expect, test } from '@playwright/test';
 
 test.describe('Feature Dashboard', () => {
