@@ -6,97 +6,24 @@
   "sourceRoot": "apps/shell/src",
   "tags": [],
   "targets": {
-    "prepare-build": {
-      "executor": "@nacs/build-tools:prepare-build",
-      "inputs": [
-        "{workspaceRoot}/configs/*.json",
-        "{workspaceRoot}/libs/build-tools/src/**/*.ts"
-      ],
-      "outputs": [
-        "{workspaceRoot}/apps/shell/src/app/app.composition.generated.ts"
-      ],
-      "syncGenerators": ["@nacs/build-tools:sync-schema"],
-      "options": {
-        "client": "client-dev"
-      },
-      "configurations": {
-        "dev": {
-          "client": "client-dev"
-        }
-      }
-    },
     "build": {
-      "executor": "@angular/build:application",
-      "outputs": ["{options.outputPath}"],
-      "defaultConfiguration": "production",
-      "options": {
-        "outputPath": "dist/apps/shell",
-        "browser": "apps/shell/src/main.ts",
-        "tsConfig": "apps/shell/tsconfig.app.json",
-        "assets": [
-          {
-            "glob": "**/*",
-            "input": "apps/shell/public"
-          }
-        ],
-        "styles": ["apps/shell/src/styles.css"]
-      },
-      "configurations": {
-        "production": {
-          "budgets": [
-            {
-              "type": "initial",
-              "maximumWarning": "500kb",
-              "maximumError": "1mb"
-            },
-            {
-              "type": "anyComponentStyle",
-              "maximumWarning": "4kb",
-              "maximumError": "8kb"
-            }
-          ],
-          "outputHashing": "all"
-        },
-        "development": {
-          "optimization": false,
-          "extractLicenses": false,
-          "sourceMap": true
-        }
-      }
-    },
-    "build-client": {
-      "executor": "nx:run-commands",
-      "dependsOn": [
-        {
-          "target": "prepare-build",
-          "params": "forward"
-        }
-      ],
-      "outputs": ["{workspaceRoot}/dist/apps/shell"],
-      "options": {
-        "command": "nx run shell:build:production",
-        "forwardAllArgs": false
-      }
+      "executor": "nx:noop",
+      "dependsOn": ["build--client-dev"]
     },
     "serve": {
       "continuous": true,
       "executor": "@angular/build:dev-server",
       "defaultConfiguration": "development",
-      "dependsOn": [
-        {
-          "target": "prepare-build",
-          "configuration": "dev"
-        }
-      ],
+      "dependsOn": ["prepare-build--client-dev"],
       "configurations": {
         "production": {
-          "buildTarget": "shell:build:production"
+          "buildTarget": "shell:build--client-dev:production"
         },
         "development": {
-          "buildTarget": "shell:build:development"
+          "buildTarget": "shell:build--client-dev:development"
         },
         "dev": {
-          "buildTarget": "shell:build:development"
+          "buildTarget": "shell:build--client-dev:development"
         }
       },
       "readyWhen": {
@@ -109,10 +36,10 @@
       "readyWhen": {
         "signal": true
       },
-      "dependsOn": ["build"],
+      "dependsOn": ["build--client-dev"],
       "options": {
-        "buildTarget": "shell:build",
-        "staticFilePath": "dist/apps/shell/browser",
+        "buildTarget": "shell:build--client-dev",
+        "staticFilePath": "dist/apps/shell/client-dev/browser",
         "spa": true
       }
     }
