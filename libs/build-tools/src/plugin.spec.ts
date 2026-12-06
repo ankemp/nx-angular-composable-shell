@@ -1,5 +1,12 @@
 import * as fs from 'fs';
-import { type CreateNodesContext, logger, readJsonFile } from '@nx/devkit';
+import {
+  type CreateDependenciesContext,
+  type CreateNodesContext,
+  DependencyType,
+  logger,
+  readJsonFile,
+  validateDependency,
+} from '@nx/devkit';
 
 jest.mock('fs');
 jest.mock('@nx/devkit', () => {
@@ -10,14 +17,21 @@ jest.mock('@nx/devkit', () => {
       warn: jest.fn(),
     },
     readJsonFile: jest.fn(),
+    validateDependency: jest.fn(),
   };
 });
 
-import { buildClientTargets, createNodes } from './plugin';
+import {
+  buildClientDependencies,
+  buildClientTargets,
+  createDependencies,
+  createNodes,
+} from './plugin';
 
 const mockFs = jest.mocked(fs);
 const mockLogger = jest.mocked(logger);
 const mockReadJsonFile = jest.mocked(readJsonFile);
+const mockValidateDependency = jest.mocked(validateDependency);
 
 const WORKSPACE_ROOT = '/workspace';
 
@@ -36,7 +50,11 @@ function setupMockFiles(
   configs: Record<string, { features: Array<{ module: string; version?: string }> }>,
 ): void {
   mockFs.existsSync.mockImplementation((filePath: fs.PathLike) => {
-    return String(filePath).endsWith('tsconfig.base.json');
+    const p = String(filePath);
+    return (
+      p.endsWith('tsconfig.base.json') ||
+      Object.keys(configs).some((key) => p === `${WORKSPACE_ROOT}/${key}`)
+    );
   });
 
   mockReadJsonFile.mockImplementation((filePath: string) => {
@@ -113,11 +131,14 @@ describe('buildClientTargets', () => {
       executor: '@angular/build:application',
       cache: true,
       defaultConfiguration: 'production',
-      dependsOn: ['prepare-build--client-dev', '^build'],
+      dependsOn: ['prepare-build--client-dev'],
       outputs: ['{options.outputPath}'],
       inputs: [
         'production',
-        '^production',
+        {
+          input: 'production',
+          projects: ['core-admin', 'shell-nav', 'shell-lifecycle'],
+        },
         {
           dependentTasksOutputFiles: '**/app.composition.ts',
           transitive: false,
@@ -228,6 +249,14 @@ describe('buildClientTargets', () => {
     );
 
     const buildTarget = targets['build--client-no-dashboard'];
+    expect(buildTarget?.dependsOn).toEqual([
+      'prepare-build--client-no-dashboard',
+    ]);
+    expect(buildTarget?.inputs).toContainEqual({
+      input: 'production',
+      projects: ['core-admin', 'shell-nav', 'shell-lifecycle'],
+    });
+    expect(buildTarget?.inputs).not.toContain('^production');
     const serializedInputs = JSON.stringify(buildTarget?.inputs ?? []);
     expect(serializedInputs).toContain('libs/feature-a');
     expect(serializedInputs).toContain('libs/feature-b');
@@ -267,7 +296,10 @@ describe('buildClientTargets', () => {
 
   describe('error resilience', () => {
     it('returns {} and warns on malformed manifest JSON', () => {
-      mockFs.existsSync.mockReturnValue(false);
+      mockFs.existsSync.mockImplementation(
+        (filePath: fs.PathLike) =>
+          String(filePath) === `${WORKSPACE_ROOT}/configs/client-broken.json`,
+      );
       mockReadJsonFile.mockImplementation((filePath: string) => {
         if (filePath === `${WORKSPACE_ROOT}/configs/client-broken.json`) {
           throw new SyntaxError('Unexpected token } in JSON');
@@ -285,7 +317,10 @@ describe('buildClientTargets', () => {
     });
 
     it('returns {} and warns on invalid manifest features shape', () => {
-      mockFs.existsSync.mockReturnValue(false);
+      mockFs.existsSync.mockImplementation(
+        (filePath: fs.PathLike) =>
+          String(filePath) === `${WORKSPACE_ROOT}/configs/client-invalid.json`,
+      );
       mockReadJsonFile.mockReturnValueOnce(null as unknown as object);
 
       const nullResult = buildClientTargets(
@@ -305,9 +340,13 @@ describe('buildClientTargets', () => {
     });
 
     it('warns and omits local feature inputs when tsconfig.base.json is malformed', () => {
-      mockFs.existsSync.mockImplementation((filePath: fs.PathLike) =>
-        String(filePath).endsWith('tsconfig.base.json'),
-      );
+      mockFs.existsSync.mockImplementation((filePath: fs.PathLike) => {
+        const p = String(filePath);
+        return (
+          p.endsWith('tsconfig.base.json') ||
+          p === `${WORKSPACE_ROOT}/configs/client-dev.json`
+        );
+      });
       mockReadJsonFile.mockImplementation((filePath: string) => {
         if (filePath === `${WORKSPACE_ROOT}/tsconfig.base.json`) {
           throw new SyntaxError('Malformed tsconfig.base.json');
@@ -370,6 +409,187 @@ describe('createNodes', () => {
       'build--client-dev',
       'serve--client-dev',
       'serve-static--client-dev',
+    ]);
+  });
+});
+
+describe('buildClientDependencies & createDependencies', () => {
+  function makeDependenciesContext(
+    projects: CreateDependenciesContext['projects'] = {
+      shell: { root: 'apps/shell' },
+      'feature-dashboard': { root: 'libs/feature-dashboard' },
+      'feature-a': { root: 'libs/feature-a' },
+      'feature-b': { root: 'libs/feature-b' },
+    },
+  ): CreateDependenciesContext {
+    return {
+      workspaceRoot: WORKSPACE_ROOT,
+      projects,
+      externalNodes: {},
+      nxJsonConfiguration: {},
+      fileMap: { projectFileMap: {}, nonProjectFiles: [] },
+      filesToProcess: { projectFileMap: {}, nonProjectFiles: [] },
+    };
+  }
+
+  it('emits implicit dependencies from shell to local features in configs/client-dev.json and validates each', () => {
+    setupMockFiles({
+      'configs/client-dev.json': {
+        features: [
+          { module: '@nacs/feature-dashboard' },
+          { module: '@nacs/feature-a' },
+        ],
+      },
+    });
+
+    const context = makeDependenciesContext();
+    const deps = buildClientDependencies(context);
+
+    expect(deps).toEqual([
+      {
+        source: 'shell',
+        target: 'feature-dashboard',
+        type: DependencyType.implicit,
+      },
+      {
+        source: 'shell',
+        target: 'feature-a',
+        type: DependencyType.implicit,
+      },
+    ]);
+    expect(mockValidateDependency).toHaveBeenCalledTimes(2);
+    expect(mockValidateDependency).toHaveBeenNthCalledWith(1, deps[0], context);
+    expect(mockValidateDependency).toHaveBeenNthCalledWith(2, deps[1], context);
+  });
+
+  it('skips versioned, unknown, duplicate, and self-dependency targets', () => {
+    const features = [
+      { module: '@nacs/feature-a' },
+      { module: '@nacs/feature-a' }, // duplicate
+      { module: '@nacs/feature-b', version: '1.2.3' }, // versioned (remote)
+      { module: '@nacs/feature-unknown' }, // missing from tsconfig
+      { module: '@nacs/feature-telemetry' }, // in tsconfig, not in context.projects
+      { module: '@nacs/shell-alias' }, // self-dependency if mapped to apps/shell
+    ];
+    setupMockFiles({
+      'configs/client-dev.json': { features },
+    });
+    mockReadJsonFile.mockImplementation((filePath: string) => {
+      if (filePath === `${WORKSPACE_ROOT}/tsconfig.base.json`) {
+        return {
+          compilerOptions: {
+            paths: {
+              ...TSCONFIG_BASE.compilerOptions.paths,
+              '@nacs/shell-alias': ['apps/shell/src/index.ts'],
+            },
+          },
+        };
+      }
+      if (filePath === `${WORKSPACE_ROOT}/configs/client-dev.json`) {
+        return { features };
+      }
+      throw new Error(`Unexpected readJsonFile path: ${filePath}`);
+    });
+
+    const context = makeDependenciesContext();
+    const deps = buildClientDependencies(context);
+
+    expect(deps).toEqual([
+      {
+        source: 'shell',
+        target: 'feature-a',
+        type: DependencyType.implicit,
+      },
+    ]);
+    expect(mockValidateDependency).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns [] when client config file does not exist', () => {
+    setupMockFiles({});
+
+    const deps = buildClientDependencies(makeDependenciesContext());
+    expect(deps).toEqual([]);
+    expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+    expect(mockValidateDependency).not.toHaveBeenCalled();
+  });
+
+  it('returns [] when apps/shell project is not in context.projects', () => {
+    setupMockFiles({
+      'configs/client-dev.json': {
+        features: [{ module: '@nacs/feature-a' }],
+      },
+    });
+
+    const deps = buildClientDependencies(
+      makeDependenciesContext({
+        'feature-a': { root: 'libs/feature-a' },
+      }),
+    );
+    expect(deps).toEqual([]);
+    expect(mockFs.existsSync).not.toHaveBeenCalled();
+    expect(mockReadJsonFile).not.toHaveBeenCalled();
+  });
+
+  it('returns [] and warns when configs/client-dev.json is malformed', () => {
+    mockFs.existsSync.mockImplementation(
+      (filePath: fs.PathLike) =>
+        String(filePath) === `${WORKSPACE_ROOT}/configs/client-dev.json`,
+    );
+    mockReadJsonFile.mockImplementation((filePath: string) => {
+      if (filePath === `${WORKSPACE_ROOT}/configs/client-dev.json`) {
+        throw new SyntaxError('Unexpected token } in JSON');
+      }
+      throw new Error(`Unexpected readJsonFile path: ${filePath}`);
+    });
+
+    const deps = buildClientDependencies(makeDependenciesContext());
+
+    expect(deps).toEqual([]);
+    expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+    expect(mockValidateDependency).not.toHaveBeenCalled();
+  });
+
+  it('returns [] and warns when tsconfig.base.json is malformed', () => {
+    setupMockFiles({
+      'configs/client-dev.json': {
+        features: [{ module: '@nacs/feature-a' }],
+      },
+    });
+    mockReadJsonFile.mockImplementation((filePath: string) => {
+      if (filePath === `${WORKSPACE_ROOT}/tsconfig.base.json`) {
+        throw new SyntaxError('Malformed tsconfig.base.json');
+      }
+      if (filePath === `${WORKSPACE_ROOT}/configs/client-dev.json`) {
+        return {
+          features: [{ module: '@nacs/feature-a' }],
+        };
+      }
+      throw new Error(`Unexpected readJsonFile path: ${filePath}`);
+    });
+
+    const deps = buildClientDependencies(makeDependenciesContext());
+
+    expect(deps).toEqual([]);
+    expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+    expect(mockValidateDependency).not.toHaveBeenCalled();
+  });
+
+  it('createDependencies delegates to buildClientDependencies with default config', () => {
+    setupMockFiles({
+      'configs/client-dev.json': {
+        features: [{ module: '@nacs/feature-a' }],
+      },
+    });
+
+    const context = makeDependenciesContext();
+    const deps = createDependencies(undefined, context);
+
+    expect(deps).toEqual([
+      {
+        source: 'shell',
+        target: 'feature-a',
+        type: DependencyType.implicit,
+      },
     ]);
   });
 });
