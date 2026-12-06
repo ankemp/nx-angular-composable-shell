@@ -1,4 +1,4 @@
-// @nx-ignore-server-inputs
+// @nx-depends-on: feature-a, feature-dashboard, shell-nav
 import { expect, test } from '@playwright/test';
 import {
   FEATURE_A_BATCH_MAX,

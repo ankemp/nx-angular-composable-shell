@@ -1,4 +1,4 @@
-// @nx-depends-on: feature-b
+// @nx-depends-on: feature-b, feature-dashboard
 import { expect, test } from '@playwright/test';
 
 test.describe('Feature B', () => {
