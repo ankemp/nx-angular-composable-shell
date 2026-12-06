@@ -19,6 +19,7 @@ import {
 
 const DEFAULT_CLIENT_CONFIG = 'configs/client-dev.json';
 const SHELL_PROJECT_ROOT = 'apps/shell';
+const CORE_SHELL_PROJECTS = ['core-admin', 'shell-nav', 'shell-lifecycle'];
 
 interface ClientFeatureEntry {
   module: string;
@@ -48,13 +49,12 @@ function readTsConfigPaths(workspaceRoot: string): Record<string, string[]> {
   }
 }
 
-function resolveLocalFeatureInputs(
+function resolveLocalFeatureRoots(
   features: ClientFeatureEntry[],
   workspaceRoot: string,
 ): string[] {
   const paths = readTsConfigPaths(workspaceRoot);
-
-  const inputs: string[] = [];
+  const roots: string[] = [];
   for (const feature of features) {
     if (feature.version) {
       continue;
@@ -63,15 +63,23 @@ function resolveLocalFeatureInputs(
     if (!tsPath) {
       continue;
     }
-    const libRoot = resolveLibRootFromTsPath(tsPath);
-    inputs.push(
+    roots.push(resolveLibRootFromTsPath(tsPath));
+  }
+  return roots;
+}
+
+function resolveLocalFeatureInputs(
+  features: ClientFeatureEntry[],
+  workspaceRoot: string,
+): string[] {
+  return resolveLocalFeatureRoots(features, workspaceRoot).flatMap(
+    (libRoot) => [
       `{workspaceRoot}/${libRoot}/src/**/*`,
       `!{workspaceRoot}/${libRoot}/src/**/*.spec.ts`,
       `!{workspaceRoot}/${libRoot}/src/**/*.test.ts`,
       `{workspaceRoot}/${libRoot}/package.json`,
-    );
-  }
-  return inputs;
+    ],
+  );
 }
 
 function parseClientFeatures(
@@ -115,6 +123,31 @@ function parseClientFeatures(
   return features;
 }
 
+function loadClientFeatures(
+  configFilePath: string,
+  workspaceRoot: string,
+): ClientFeatureEntry[] | null {
+  const manifestPath = path.join(workspaceRoot, configFilePath);
+  if (!fs.existsSync(manifestPath)) {
+    logger.warn(`Client manifest not found: ${configFilePath}`);
+    return null;
+  }
+
+  let rawManifest: unknown;
+  try {
+    rawManifest = readJsonFile(manifestPath);
+  } catch (error) {
+    logger.warn(
+      `Failed to read client manifest ${configFilePath}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return null;
+  }
+
+  return parseClientFeatures(rawManifest, configFilePath);
+}
+
 /**
  * Derives isolated prepare-build, build, serve, and serve-static targets on
  * `apps/shell` for a single `configs/client-*.json` manifest.
@@ -127,24 +160,12 @@ export function buildClientTargets(
     return {};
   }
 
-  const client = path.basename(configFilePath, '.json');
-  const manifestPath = path.join(workspaceRoot, configFilePath);
-  let rawManifest: unknown;
-  try {
-    rawManifest = readJsonFile(manifestPath);
-  } catch (error) {
-    logger.warn(
-      `Failed to read client manifest ${configFilePath}: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-    return {};
-  }
-
-  const features = parseClientFeatures(rawManifest, configFilePath);
+  const features = loadClientFeatures(configFilePath, workspaceRoot);
   if (!features) {
     return {};
   }
+
+  const client = path.basename(configFilePath, '.json');
 
   const hasVersionedFeatures = features.some((f) => Boolean(f.version));
   const clientFeatureInputs = resolveLocalFeatureInputs(
@@ -181,11 +202,14 @@ export function buildClientTargets(
       executor: '@angular/build:application',
       cache: true,
       defaultConfiguration: 'production',
-      dependsOn: [prepareTarget, '^build'],
+      dependsOn: [prepareTarget],
       outputs: ['{options.outputPath}'],
       inputs: [
         'production',
-        '^production',
+        {
+          input: 'production',
+          projects: CORE_SHELL_PROJECTS,
+        },
         {
           dependentTasksOutputFiles: '**/app.composition.ts',
           transitive: false,
@@ -284,35 +308,11 @@ export const createNodes: CreateNodes = [
 
 /**
  * Derives implicit project-graph dependencies from `apps/shell` to each local
- * feature project listed in `configFilePath` (defaulting to
- * `configs/client-dev.json`).
+ * feature project listed in `configs/client-dev.json`.
  */
 export function buildClientDependencies(
   context: CreateDependenciesContext,
-  configFilePath: string = DEFAULT_CLIENT_CONFIG,
 ): RawProjectGraphDependency[] {
-  const fullConfigPath = path.join(context.workspaceRoot, configFilePath);
-  if (!fs.existsSync(fullConfigPath)) {
-    return [];
-  }
-
-  let rawManifest: unknown;
-  try {
-    rawManifest = readJsonFile(fullConfigPath);
-  } catch (error) {
-    logger.warn(
-      `Failed to parse ${configFilePath} while deriving shell dependencies: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-    return [];
-  }
-
-  const features = parseClientFeatures(rawManifest, configFilePath);
-  if (!features || features.length === 0) {
-    return [];
-  }
-
   const projectByRoot = new Map<string, string>();
   for (const [projectName, projectConfig] of Object.entries(context.projects)) {
     projectByRoot.set(projectConfig.root.replace(/\\/g, '/'), projectName);
@@ -323,19 +323,21 @@ export function buildClientDependencies(
     return [];
   }
 
-  const paths = readTsConfigPaths(context.workspaceRoot);
+  const features = loadClientFeatures(
+    DEFAULT_CLIENT_CONFIG,
+    context.workspaceRoot,
+  );
+  if (!features || features.length === 0) {
+    return [];
+  }
+
   const seenTargets = new Set<string>();
   const dependencies: RawProjectGraphDependency[] = [];
 
-  for (const feature of features) {
-    if (feature.version) {
-      continue;
-    }
-    const tsPath = paths[feature.module]?.[0];
-    if (!tsPath) {
-      continue;
-    }
-    const libRoot = resolveLibRootFromTsPath(tsPath);
+  for (const libRoot of resolveLocalFeatureRoots(
+    features,
+    context.workspaceRoot,
+  )) {
     const targetProject = projectByRoot.get(libRoot);
     if (
       !targetProject ||
