@@ -1,4 +1,4 @@
-// @nx-depends-on: feature-telemetry, shell-lifecycle, feature-a
+// @nx-depends-on: feature-telemetry, feature-dashboard, shell-lifecycle, shell-nav, feature-a
 import { expect, test } from '@playwright/test';
 
 test.describe('Feature Telemetry', () => {
