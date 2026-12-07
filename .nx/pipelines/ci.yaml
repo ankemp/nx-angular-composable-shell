@@ -1,3 +1,10 @@
+# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+worker-templates:
+  default:
+    workers: 3 linux-medium-js-playwright
+    stop-after:
+      - e2e-ci
+
 launch-templates:
   linux-medium-js-playwright:
     resource-class: 'docker_linux_amd64/medium'

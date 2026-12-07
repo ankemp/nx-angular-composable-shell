@@ -34,11 +34,8 @@ jobs:
 
       - uses: nrwl/nx-set-shas@v4
 
-      - name: Start Nx Cloud CI Run
-        run: >-
-          npx nx-cloud start-ci-run
-          --distribute-on="3 linux-medium-js-playwright"
-          --stop-agents-after="e2e-ci"
+      - name: Start Nx Cloud Workers
+        run: npx nx-cloud start-workers
 
       - name: Sync workspace
         run: npx nx sync
